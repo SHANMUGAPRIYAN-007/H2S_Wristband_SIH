@@ -1,7 +1,5 @@
-import 'dart:io';
 
 import 'package:camera/camera.dart';
-import 'package:image/image.dart' as img;
 
 enum CameraScanErrorKind { permissionDenied, unavailable, initialization }
 

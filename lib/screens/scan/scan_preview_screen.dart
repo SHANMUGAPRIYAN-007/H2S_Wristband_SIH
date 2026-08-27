@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 
+import '../../services/image_quality_service.dart';
+
 class ScanPreviewScreen extends StatefulWidget {
   const ScanPreviewScreen({
     super.key,
@@ -17,8 +19,12 @@ class ScanPreviewScreen extends StatefulWidget {
 
 class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
   bool _readyForAnalysis = false;
+  bool _checkingQuality = true;
+
   String? _croppedImagePath;
   String? _error;
+
+  ImageQualityResult? _qualityResult;
 
   @override
   void initState() {
@@ -67,8 +73,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         height: safeHeight,
       );
 
-      final croppedPath =
-          '${widget.imagePath}_patch.jpg';
+      final croppedPath = '${widget.imagePath}_patch.jpg';
 
       final croppedBytes = img.encodeJpg(
         cropped,
@@ -77,16 +82,24 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
       await File(croppedPath).writeAsBytes(croppedBytes);
 
+      // Analyze the CROPPED image, not the original camera image.
+      final quality = await ImageQualityService.analyze(
+        croppedPath,
+      );
+
       if (!mounted) return;
 
       setState(() {
         _croppedImagePath = croppedPath;
+        _qualityResult = quality;
+        _checkingQuality = false;
       });
     } catch (error) {
       if (!mounted) return;
 
       setState(() {
         _error = error.toString();
+        _checkingQuality = false;
       });
     }
   }
@@ -130,6 +143,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                       ),
                     ),
 
+                    _buildQualityCard(theme),
+
                     const SizedBox(height: 20),
 
                     Row(
@@ -147,7 +162,10 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                         Expanded(
                           child: FilledButton(
                             onPressed:
-                                _croppedImagePath == null
+                                _croppedImagePath == null ||
+                                        _checkingQuality ||
+                                        _qualityResult == null ||
+                                        !_qualityResult!.isAcceptable
                                     ? null
                                     : () {
                                         setState(
@@ -193,6 +211,130 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       File(_croppedImagePath!),
       fit: BoxFit.contain,
       width: double.infinity,
+    );
+  }
+
+  Widget _buildQualityCard(ThemeData theme) {
+    if (_checkingQuality) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 16),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+              ),
+            ),
+            SizedBox(width: 10),
+            Text('Checking image quality...'),
+          ],
+        ),
+      );
+    }
+
+    final result = _qualityResult;
+
+    if (result == null) {
+      return const SizedBox.shrink();
+    }
+
+    final good = result.isAcceptable;
+
+    final backgroundColor = good
+        ? theme.colorScheme.primaryContainer
+        : theme.colorScheme.errorContainer;
+
+    final foregroundColor = good
+        ? theme.colorScheme.onPrimaryContainer
+        : theme.colorScheme.onErrorContainer;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                good
+                    ? Icons.verified_outlined
+                    : Icons.warning_amber_rounded,
+                color: foregroundColor,
+              ),
+
+              const SizedBox(width: 8),
+
+              Expanded(
+                child: Text(
+                  good
+                      ? 'Image quality acceptable'
+                      : 'Image quality insufficient',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: foregroundColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+
+              Text(
+                '${result.qualityScore.round()}/100',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: foregroundColor,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            result.message,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: foregroundColor,
+            ),
+          ),
+
+          if (result.issues.isNotEmpty) ...[
+            const SizedBox(height: 8),
+
+            ...result.issues.map(
+              (issue) => Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Row(
+                  crossAxisAlignment:
+                      CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '• ',
+                      style: TextStyle(
+                        color: foregroundColor,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        issue,
+                        style: TextStyle(
+                          color: foregroundColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
